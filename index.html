@@ -124,20 +124,20 @@
       }
       .no-print {
         display: none !important;
-      }
-      #view-report {
-        display: block !important;
-        width: 100% !important;
-        box-shadow: none !important;
-        border: none !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        background: #ffffff !important;
-      }
-      .print-table th, .print-table td {
-        border: 1px solid #334155 !important;
-        padding: 2px 1px !important;
-        font-size: 9px !important;
+    // ลบข้อมูลจำลองออกแล้ว — โหลดข้อมูลจริงจาก localStorage (ถ้าเคยบันทึกไว้)
+    let monthlyReadings = [];
+    try {
+      const savedReadings = localStorage.getItem('kohtaew_vaccine_readings');
+      if (savedReadings) monthlyReadings = JSON.parse(savedReadings);
+    } catch (e) {
+      monthlyReadings = [];
+    }
+
+    function persistReadings() {
+      try {
+        localStorage.setItem('kohtaew_vaccine_readings', JSON.stringify(monthlyReadings));
+      } catch (e) {
+        console.warn('ไม่สามารถบันทึกข้อมูลลงเครื่องได้:', e);
       }
     }
   </style>
@@ -822,20 +822,8 @@
     // ==================== STATE & DATA ====================
     const GOOGLE_SHEET_EXEC_URL = "https://script.google.com/macros/s/AKfycbyPqUPVR6sdXoYM0z9dVSOfubTVPx26MTtIy47JNDkDDkrtum1wQvUPu_WS0Mz33srcNw/exec";
 
-    let monthlyReadings = [
-      { day: 1,  amFridge: 4.2, pmFridge: 4.8, amFreezer: -19.0, pmFreezer: -18.5 },
-      { day: 2,  amFridge: 4.0, pmFridge: 4.6, amFreezer: -19.5, pmFreezer: -18.8 },
-      { day: 3,  amFridge: 4.5, pmFridge: 5.2, amFreezer: -18.5, pmFreezer: -18.0 },
-      { day: 4,  amFridge: 3.8, pmFridge: 4.4, amFreezer: -20.0, pmFreezer: -19.2 },
-      { day: 5,  amFridge: 4.1, pmFridge: 4.9, amFreezer: -19.0, pmFreezer: -18.4 },
-      { day: 6,  amFridge: 4.3, pmFridge: 5.0, amFreezer: -18.8, pmFreezer: -18.1 },
-      { day: 7,  amFridge: 4.6, pmFridge: 5.4, amFreezer: -18.2, pmFreezer: -17.8 },
-      { day: 8,  amFridge: 4.0, pmFridge: 4.5, amFreezer: -19.4, pmFreezer: -18.9 },
-      { day: 9,  amFridge: 3.9, pmFridge: 4.7, amFreezer: -19.6, pmFreezer: -19.0 },
-      { day: 10, amFridge: 4.4, pmFridge: 5.1, amFreezer: -18.7, pmFreezer: -18.2 },
-      { day: 11, amFridge: 4.2, pmFridge: 4.8, amFreezer: -19.1, pmFreezer: -18.6 },
-      { day: 12, amFridge: 4.2, pmFridge: 4.5, amFreezer: -19.0, pmFreezer: -18.5 }
-    ];
+    // ลบข้อมูลจำลองออกแล้ว — เริ่มต้นเป็นค่าว่าง รอรับข้อมูลจริง
+    let monthlyReadings = [];
 
     let currentFridgeTemp = 4.5;
     let currentFreezerTemp = -20.0;
@@ -1649,6 +1637,13 @@
         document.getElementById('today-pm-fridge').textContent = `+${latest.pmFridge.toFixed(1)}°C`;
         document.getElementById('today-am-freezer').textContent = `${latest.amFreezer.toFixed(1)}°C`;
         document.getElementById('today-pm-freezer').textContent = `${latest.pmFreezer.toFixed(1)}°C`;
+      } else {
+        document.getElementById('current-day-label-am').textContent = '-';
+        document.getElementById('current-day-label-pm').textContent = '-';
+        document.getElementById('today-am-fridge').textContent = 'รอข้อมูล';
+        document.getElementById('today-pm-fridge').textContent = 'รอข้อมูล';
+        document.getElementById('today-am-freezer').textContent = 'รอข้อมูล';
+        document.getElementById('today-pm-freezer').textContent = 'รอข้อมูล';
       }
     }
 
@@ -1659,6 +1654,12 @@
       if (!tbody) return;
 
       const reversed = [...monthlyReadings].reverse();
+      if (reversed.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 text-xs">ยังไม่มีข้อมูลบันทึก กดปุ่ม <b>"+ บันทึกจุดอุณหภูมิเพิ่ม"</b> ด้านบนเพื่อกรอกข้อมูลย้อนหลังได้เลยครับ</td></tr>`;
+        if (pageInfoEl) pageInfoEl.textContent = 'หน้า 0 / 0 (0 รายการ)';
+        if (paginationEl) paginationEl.innerHTML = '';
+        return;
+      }
       const totalPages = Math.max(1, Math.ceil(reversed.length / ROWS_PER_PAGE));
       if (currentHistoryPage > totalPages) currentHistoryPage = totalPages;
       if (currentHistoryPage < 1) currentHistoryPage = 1;
@@ -1796,8 +1797,8 @@
 
     // ==================== MANUAL LOGGING MODAL ====================
     function openManualLogModal() {
-      const nextDay = Math.min(31, monthlyReadings.length + 1);
-      document.getElementById('input-day').value = nextDay;
+      const todayDate = new Date().getDate();
+      document.getElementById('input-day').value = Math.min(31, todayDate);
       document.getElementById('manual-modal').classList.remove('hidden');
     }
 
@@ -1824,11 +1825,26 @@
         monthlyReadings.sort((a, b) => a.day - b.day);
       }
 
+      persistReadings(); // บันทึกข้อมูลย้อนหลังลงเครื่องอัตโนมัติ
       closeManualLogModal();
       currentHistoryPage = 1;
       renderMiniChart();
       renderHistoryTable();
       renderOfficialForm();
+
+      // ซิงค์ข้อมูลย้อนหลังขึ้น Google Sheets (แท็บ ManualLog)
+      if (GOOGLE_SHEET_EXEC_URL && !GOOGLE_SHEET_EXEC_URL.includes("วางลิงก์")) {
+        const params = new URLSearchParams({
+          action: 'saveManual',
+          day: day,
+          amFridge: amFridge,
+          pmFridge: pmFridge,
+          amFreezer: amFreezer,
+          pmFreezer: pmFreezer
+        });
+        fetch(`${GOOGLE_SHEET_EXEC_URL}?${params.toString()}`)
+          .catch(err => console.warn('ซิงค์ขึ้น Google Sheets ไม่สำเร็จ:', err));
+      }
     }
 
     // ==================== BOOTSTRAP ====================
@@ -1857,6 +1873,15 @@
           isAlertState = (currentFridgeTemp < 2.0 || currentFridgeTemp > 8.0);
           document.getElementById('alert-banner').classList.toggle('hidden', !isAlertState);
           update3DDoorScreen();
+        }
+
+        // โหลดข้อมูลบันทึกย้อนหลังจาก Google Sheets (แท็บ ManualLog)
+        if (Array.isArray(data.manual) && data.manual.length > 0) {
+          monthlyReadings = data.manual.sort((a, b) => a.day - b.day);
+          persistReadings();
+          renderMiniChart();
+          renderHistoryTable();
+          renderOfficialForm();
         }
       } catch (err) {
         console.warn("ดึงข้อมูลเรียลไทม์ไม่สำเร็จ:", err);
