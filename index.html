@@ -634,6 +634,23 @@
         </div>
       </div>
 
+      <!-- Interactive Monthly Freezer Trend Chart (Added) -->
+      <div class="med-card p-5 rounded-3xl">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 class="font-bold text-slate-900 text-sm sm:text-base">กราฟแสดงจุดอุณหภูมิช่องแช่แข็ง (-15°C ถึง -25°C)</h3>
+            <p class="text-xs text-slate-500">จุดสีน้ำเงิน = เช้า • จุดสีแดง = บ่าย</p>
+          </div>
+          <span class="px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-xs font-bold text-sky-800">❄️ ช่องแช่แข็ง</span>
+        </div>
+
+        <div class="w-full overflow-x-auto py-1">
+          <svg id="dashboard-freezer-chart" viewBox="0 0 760 210" class="w-full min-w-[620px] h-auto">
+            <!-- Generated dynamically by JS -->
+          </svg>
+        </div>
+      </div>
+
       <!-- Recent Daily Log Table (Strictly 10 Rows Per Page) -->
       <div class="med-card p-5 rounded-3xl">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -822,8 +839,22 @@
     // ==================== STATE & DATA ====================
     const GOOGLE_SHEET_EXEC_URL = "https://script.google.com/macros/s/AKfycbyPqUPVR6sdXoYM0z9dVSOfubTVPx26MTtIy47JNDkDDkrtum1wQvUPu_WS0Mz33srcNw/exec";
 
-    // ลบข้อมูลจำลองออกแล้ว — เริ่มต้นเป็นค่าว่าง รอรับข้อมูลจริง
+    // โหลดข้อมูลจริงจาก localStorage (ถ้าเคยบันทึกไว้)
     let monthlyReadings = [];
+    try {
+      const savedReadings = localStorage.getItem('kohtaew_vaccine_readings');
+      if (savedReadings) monthlyReadings = JSON.parse(savedReadings);
+    } catch (e) {
+      monthlyReadings = [];
+    }
+
+    function persistReadings() {
+      try {
+        localStorage.setItem('kohtaew_vaccine_readings', JSON.stringify(monthlyReadings));
+      } catch (e) {
+        console.warn('ไม่สามารถบันทึกข้อมูลลงเครื่องได้:', e);
+      }
+    }
 
     let currentFridgeTemp = 4.5;
     let currentFreezerTemp = -20.0;
@@ -1584,7 +1615,11 @@
 
       const minT = 0;
       const maxT = 10;
-      const getY = (t) => padTop + plotH - ((t - minT) / (maxT - minT)) * plotH;
+      // แปลงค่าอุณหภูมิเป็นพิกัด Y แบบต่อเนื่อง (รองรับทศนิยม เช่น 4.4, 5.1) และจำกัดให้อยู่ในกรอบกราฟ
+      const getY = (t) => {
+        const clamped = Math.max(minT, Math.min(maxT, t));
+        return padTop + plotH - ((clamped - minT) / (maxT - minT)) * plotH;
+      };
       const getX = (day) => padLeft + ((day - 1) / 30) * plotW;
 
       let html = '';
@@ -1607,36 +1642,116 @@
         }
       }
 
-      let polyPoints = [];
+      // เชื่อมเส้นกราฟแยกตามรอบ (เช้า / บ่าย) เพื่อไม่ให้ลากข้ามวันที่ขาดหาย
+      const amPoints = [];
+      const pmPoints = [];
       monthlyReadings.forEach(r => {
         const x = getX(r.day);
-        polyPoints.push(`${x - 2},${getY(r.amFridge)}`);
-        polyPoints.push(`${x + 2},${getY(r.pmFridge)}`);
+        if (typeof r.amFridge === 'number' && !isNaN(r.amFridge)) {
+          amPoints.push(`${(x - 2.5).toFixed(1)},${getY(r.amFridge).toFixed(1)}`);
+        }
+        if (typeof r.pmFridge === 'number' && !isNaN(r.pmFridge)) {
+          pmPoints.push(`${(x + 2.5).toFixed(1)},${getY(r.pmFridge).toFixed(1)}`);
+        }
       });
 
-      if (polyPoints.length > 0) {
-        html += `<polyline points="${polyPoints.join(' ')}" fill="none" stroke="#94a3b8" stroke-width="1.5" />`;
+      if (amPoints.length > 1) {
+        html += `<polyline points="${amPoints.join(' ')}" fill="none" stroke="#93c5fd" stroke-width="1.6" />`;
+      }
+      if (pmPoints.length > 1) {
+        html += `<polyline points="${pmPoints.join(' ')}" fill="none" stroke="#fca5a5" stroke-width="1.6" />`;
       }
 
       monthlyReadings.forEach(r => {
         const x = getX(r.day);
-        const yAm = getY(r.amFridge);
-        const yPm = getY(r.pmFridge);
-        html += `<circle cx="${x - 2}" cy="${yAm}" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1.2"><title>วันที่ ${r.day} เช้า: +${r.amFridge}°C</title></circle>`;
-        html += `<circle cx="${x + 2}" cy="${yPm}" r="4" fill="#dc2626" stroke="#ffffff" stroke-width="1.2"><title>วันที่ ${r.day} บ่าย: +${r.pmFridge}°C</title></circle>`;
+        if (typeof r.amFridge === 'number' && !isNaN(r.amFridge)) {
+          const yAm = getY(r.amFridge);
+          const outOfRange = r.amFridge < 2 || r.amFridge > 8;
+          html += `<circle cx="${x - 2.5}" cy="${yAm}" r="4.2" fill="#2563eb" stroke="${outOfRange ? '#f59e0b' : '#ffffff'}" stroke-width="1.5"><title>วันที่ ${r.day} เช้า: +${r.amFridge.toFixed(1)}°C</title></circle>`;
+        }
+        if (typeof r.pmFridge === 'number' && !isNaN(r.pmFridge)) {
+          const yPm = getY(r.pmFridge);
+          const outOfRange = r.pmFridge < 2 || r.pmFridge > 8;
+          html += `<circle cx="${x + 2.5}" cy="${yPm}" r="4.2" fill="#dc2626" stroke="${outOfRange ? '#f59e0b' : '#ffffff'}" stroke-width="1.5"><title>วันที่ ${r.day} บ่าย: +${r.pmFridge.toFixed(1)}°C</title></circle>`;
+        }
       });
 
       svg.innerHTML = html;
+
+      // Render Freezer Chart (-15°C to -25°C, axis -10°C to -30°C)
+      const fSvg = document.getElementById('dashboard-freezer-chart');
+      if (fSvg) {
+        const fMinT = -30;
+        const fMaxT = -10;
+        const getFY = (t) => {
+          const clamped = Math.max(fMinT, Math.min(fMaxT, t));
+          return padTop + plotH - ((clamped - fMinT) / (fMaxT - fMinT)) * plotH;
+        };
+
+        let fHtml = '';
+        const yNeg15 = getFY(-15);
+        const yNeg25 = getFY(-25);
+        fHtml += `<rect x="${padLeft}" y="${yNeg15}" width="${plotW}" height="${yNeg25 - yNeg15}" fill="#e0f2fe" />`;
+
+        for (let t = -30; t <= -10; t += 5) {
+          const y = getFY(t);
+          const isLimit = (t === -15 || t === -25);
+          fHtml += `<line x1="${padLeft}" y1="${y}" x2="${width - padRight}" y2="${y}" stroke="${isLimit ? '#0284c7' : '#cbd5e1'}" stroke-width="${isLimit ? '1.5' : '0.8'}" ${isLimit ? 'stroke-dasharray="4 3"' : ''}/>`;
+          fHtml += `<text x="${padLeft - 8}" y="${y + 4}" text-anchor="end" font-size="10" font-weight="${isLimit ? 'bold' : 'normal'}" fill="${isLimit ? '#0369a1' : '#64748b'}">${t}°</text>`;
+        }
+
+        for (let d = 1; d <= 31; d++) {
+          const x = getX(d);
+          if (d % 2 === 1 || d === 31) {
+            fHtml += `<text x="${x}" y="${height - 10}" text-anchor="middle" font-size="9" fill="#64748b">${d}</text>`;
+          }
+        }
+
+        const fAmPoints = [];
+        const fPmPoints = [];
+        monthlyReadings.forEach(r => {
+          const x = getX(r.day);
+          if (typeof r.amFreezer === 'number' && !isNaN(r.amFreezer)) {
+            fAmPoints.push(`${(x - 2.5).toFixed(1)},${getFY(r.amFreezer).toFixed(1)}`);
+          }
+          if (typeof r.pmFreezer === 'number' && !isNaN(r.pmFreezer)) {
+            fPmPoints.push(`${(x + 2.5).toFixed(1)},${getFY(r.pmFreezer).toFixed(1)}`);
+          }
+        });
+
+        if (fAmPoints.length > 1) {
+          fHtml += `<polyline points="${fAmPoints.join(' ')}" fill="none" stroke="#93c5fd" stroke-width="1.6" />`;
+        }
+        if (fPmPoints.length > 1) {
+          fHtml += `<polyline points="${fPmPoints.join(' ')}" fill="none" stroke="#fca5a5" stroke-width="1.6" />`;
+        }
+
+        monthlyReadings.forEach(r => {
+          const x = getX(r.day);
+          if (typeof r.amFreezer === 'number' && !isNaN(r.amFreezer)) {
+            const yAm = getFY(r.amFreezer);
+            const outOfRange = r.amFreezer > -15 || r.amFreezer < -25;
+            fHtml += `<circle cx="${x - 2.5}" cy="${yAm}" r="4.2" fill="#2563eb" stroke="${outOfRange ? '#f59e0b' : '#ffffff'}" stroke-width="1.5"><title>วันที่ ${r.day} เช้า: ${r.amFreezer.toFixed(1)}°C</title></circle>`;
+          }
+          if (typeof r.pmFreezer === 'number' && !isNaN(r.pmFreezer)) {
+            const yPm = getFY(r.pmFreezer);
+            const outOfRange = r.pmFreezer > -15 || r.pmFreezer < -25;
+            fHtml += `<circle cx="${x + 2.5}" cy="${yPm}" r="4.2" fill="#dc2626" stroke="${outOfRange ? '#f59e0b' : '#ffffff'}" stroke-width="1.5"><title>วันที่ ${r.day} บ่าย: ${r.pmFreezer.toFixed(1)}°C</title></circle>`;
+          }
+        });
+
+        fSvg.innerHTML = fHtml;
+      }
 
       document.getElementById('recorded-days-count').textContent = monthlyReadings.length;
       const latest = monthlyReadings[monthlyReadings.length - 1];
       if (latest) {
         document.getElementById('current-day-label-am').textContent = latest.day;
         document.getElementById('current-day-label-pm').textContent = latest.day;
-        document.getElementById('today-am-fridge').textContent = `+${latest.amFridge.toFixed(1)}°C`;
-        document.getElementById('today-pm-fridge').textContent = `+${latest.pmFridge.toFixed(1)}°C`;
-        document.getElementById('today-am-freezer').textContent = `${latest.amFreezer.toFixed(1)}°C`;
-        document.getElementById('today-pm-freezer').textContent = `${latest.pmFreezer.toFixed(1)}°C`;
+        document.getElementById('today-am-fridge').textContent = typeof latest.amFridge === 'number' ? `${latest.amFridge > 0 ? '+' : ''}${latest.amFridge.toFixed(1)}°C` : 'รอข้อมูล';
+        document.getElementById('today-pm-fridge').textContent = typeof latest.pmFridge === 'number' ? `${latest.pmFridge > 0 ? '+' : ''}${latest.pmFridge.toFixed(1)}°C` : 'รอข้อมูล';
+        document.getElementById('today-am-freezer').textContent = typeof latest.amFreezer === 'number' ? `${latest.amFreezer.toFixed(1)}°C` : 'รอข้อมูล';
+        document.getElementById('today-pm-freezer').textContent = typeof latest.pmFreezer === 'number' ? `${latest.pmFreezer.toFixed(1)}°C` : 'รอข้อมูล';
       } else {
         document.getElementById('current-day-label-am').textContent = '-';
         document.getElementById('current-day-label-pm').textContent = '-';
@@ -1668,14 +1783,17 @@
       const pageItems = reversed.slice(startIdx, startIdx + ROWS_PER_PAGE);
 
       tbody.innerHTML = pageItems.map(r => {
-        const isOk = r.amFridge >= 2 && r.amFridge <= 8 && r.pmFridge >= 2 && r.pmFridge <= 8;
+        const amOk = typeof r.amFridge !== 'number' || (r.amFridge >= 2 && r.amFridge <= 8);
+        const pmOk = typeof r.pmFridge !== 'number' || (r.pmFridge >= 2 && r.pmFridge <= 8);
+        const isOk = amOk && pmOk;
+        const fmt = (val, plus) => typeof val === 'number' ? `${plus && val > 0 ? '+' : ''}${val.toFixed(1)}°C` : '-';
         return `
           <tr class="hover:bg-sky-50/50">
             <td class="py-2.5 px-3 font-bold text-slate-800">วันที่ ${r.day}</td>
-            <td class="py-2.5 px-3 font-semibold text-blue-700">+${r.amFridge.toFixed(1)}°C</td>
-            <td class="py-2.5 px-3 font-semibold text-rose-700">+${r.pmFridge.toFixed(1)}°C</td>
-            <td class="py-2.5 px-3 text-sky-700">${r.amFreezer.toFixed(1)}°C</td>
-            <td class="py-2.5 px-3 text-teal-700">${r.pmFreezer.toFixed(1)}°C</td>
+            <td class="py-2.5 px-3 font-semibold text-blue-700">${fmt(r.amFridge, true)}</td>
+            <td class="py-2.5 px-3 font-semibold text-rose-700">${fmt(r.pmFridge, true)}</td>
+            <td class="py-2.5 px-3 text-sky-700">${fmt(r.amFreezer, false)}</td>
+            <td class="py-2.5 px-3 text-teal-700">${fmt(r.pmFreezer, false)}</td>
             <td class="py-2.5 px-3">
               <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isOk ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
                 ${isOk ? 'ปกติ' : 'นอกเกณฑ์'}
@@ -1736,6 +1854,14 @@
       const fridgeLevels = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
       const freezerLevels = [-14, -16, -18, -20, -22, -24];
 
+      // จับคู่ค่าอุณหภูมิเข้ากับแถวที่ใกล้ที่สุด (รองรับค่าติดลบ/เกินช่วงด้วยการหนีบให้อยู่ในแถวของตาราง)
+      const findNearestLevel = (val, levels) => {
+        if (typeof val !== 'number' || isNaN(val)) return null;
+        return levels.reduce((best, curr) =>
+          Math.abs(curr - val) < Math.abs(best - val) ? curr : best
+        , levels[0]);
+      };
+
       const mapByDay = {};
       monthlyReadings.forEach(r => { mapByDay[r.day] = r; });
 
@@ -1753,14 +1879,16 @@
           const rec = mapByDay[d];
           let cellContent = '';
           if (rec) {
-            const amMatch = Math.round(rec.amFridge) === level;
-            const pmMatch = Math.round(rec.pmFridge) === level;
+            const amLevel = findNearestLevel(rec.amFridge, fridgeLevels);
+            const pmLevel = findNearestLevel(rec.pmFridge, fridgeLevels);
+            const amMatch = amLevel === level;
+            const pmMatch = pmLevel === level;
             if (amMatch && pmMatch) {
-              cellContent = `<span class="inline-flex items-center gap-0.5"><span class="w-2 h-2 rounded-full bg-blue-600 inline-block"></span><span class="w-2 h-2 rounded-full bg-red-600 inline-block"></span></span>`;
+              cellContent = `<span class="inline-flex items-center gap-0.5" title="เช้า ${rec.amFridge.toFixed(1)}°C / บ่าย ${rec.pmFridge.toFixed(1)}°C"><span class="w-2 h-2 rounded-full bg-blue-600 inline-block"></span><span class="w-2 h-2 rounded-full bg-red-600 inline-block"></span></span>`;
             } else if (amMatch) {
-              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" title="เช้า +${rec.amFridge}°C"></span>`;
+              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" title="เช้า ${rec.amFridge.toFixed(1)}°C"></span>`;
             } else if (pmMatch) {
-              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" title="บ่าย +${rec.pmFridge}°C"></span>`;
+              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" title="บ่าย ${rec.pmFridge.toFixed(1)}°C"></span>`;
             }
           }
           bodyHTML += `<td class="border border-slate-800 h-4">${cellContent}</td>`;
@@ -1777,14 +1905,16 @@
           const rec = mapByDay[d];
           let cellContent = '';
           if (rec) {
-            const amMatch = Math.abs(rec.amFreezer - level) <= 1;
-            const pmMatch = Math.abs(rec.pmFreezer - level) <= 1;
+            const amLevel = findNearestLevel(rec.amFreezer, freezerLevels);
+            const pmLevel = findNearestLevel(rec.pmFreezer, freezerLevels);
+            const amMatch = amLevel === level;
+            const pmMatch = pmLevel === level;
             if (amMatch && pmMatch) {
-              cellContent = `<span class="inline-flex items-center gap-0.5"><span class="w-2 h-2 rounded-full bg-blue-600 inline-block"></span><span class="w-2 h-2 rounded-full bg-red-600 inline-block"></span></span>`;
+              cellContent = `<span class="inline-flex items-center gap-0.5" title="เช้า ${rec.amFreezer.toFixed(1)}°C / บ่าย ${rec.pmFreezer.toFixed(1)}°C"><span class="w-2 h-2 rounded-full bg-blue-600 inline-block"></span><span class="w-2 h-2 rounded-full bg-red-600 inline-block"></span></span>`;
             } else if (amMatch) {
-              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>`;
+              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" title="เช้า ${rec.amFreezer.toFixed(1)}°C"></span>`;
             } else if (pmMatch) {
-              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block"></span>`;
+              cellContent = `<span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" title="บ่าย ${rec.pmFreezer.toFixed(1)}°C"></span>`;
             }
           }
           bodyHTML += `<td class="border border-slate-800 h-4">${cellContent}</td>`;
@@ -1873,6 +2003,36 @@
           isAlertState = (currentFridgeTemp < 2.0 || currentFridgeTemp > 8.0);
           document.getElementById('alert-banner').classList.toggle('hidden', !isAlertState);
           update3DDoorScreen();
+
+          // บันทึกค่าสดลงกราฟ/ตารางของวันนี้ แยกเฉพาะรอบเช้า (< 12:00) หรือรอบบ่าย (>= 12:00) ไม่ถมซ้ำกัน
+          const now = new Date();
+          const todayDay = Math.min(31, now.getDate());
+          const isAfternoon = now.getHours() >= 12;
+
+          let entry = monthlyReadings.find(r => r.day === todayDay);
+          if (!entry) {
+            entry = {
+              day: todayDay,
+              amFridge: isAfternoon ? null : currentFridgeTemp,
+              pmFridge: isAfternoon ? currentFridgeTemp : null,
+              amFreezer: isAfternoon ? null : currentFreezerTemp,
+              pmFreezer: isAfternoon ? currentFreezerTemp : null
+            };
+            monthlyReadings.push(entry);
+            monthlyReadings.sort((a, b) => a.day - b.day);
+          } else {
+            if (isAfternoon) {
+              entry.pmFridge = currentFridgeTemp;
+              entry.pmFreezer = currentFreezerTemp;
+            } else {
+              entry.amFridge = currentFridgeTemp;
+              entry.amFreezer = currentFreezerTemp;
+            }
+          }
+          persistReadings();
+          renderMiniChart();
+          renderHistoryTable();
+          renderOfficialForm();
         }
 
         // โหลดข้อมูลบันทึกย้อนหลังจาก Google Sheets (แท็บ ManualLog)
