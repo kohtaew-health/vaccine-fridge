@@ -124,20 +124,6 @@
       }
       .no-print {
         display: none !important;
-    // ลบข้อมูลจำลองออกแล้ว — โหลดข้อมูลจริงจาก localStorage (ถ้าเคยบันทึกไว้)
-    let monthlyReadings = [];
-    try {
-      const savedReadings = localStorage.getItem('kohtaew_vaccine_readings');
-      if (savedReadings) monthlyReadings = JSON.parse(savedReadings);
-    } catch (e) {
-      monthlyReadings = [];
-    }
-
-    function persistReadings() {
-      try {
-        localStorage.setItem('kohtaew_vaccine_readings', JSON.stringify(monthlyReadings));
-      } catch (e) {
-        console.warn('ไม่สามารถบันทึกข้อมูลลงเครื่องได้:', e);
       }
     }
   </style>
@@ -194,12 +180,12 @@
 
   <!-- ==================== GLOBAL ALERT BANNER ==================== -->
   <div id="alert-banner" class="hidden no-print relative z-20 max-w-6xl w-full mx-auto px-3 sm:px-5 pt-3">
-    <div class="bg-gradient-to-r from-rose-600 to-red-500 text-white p-3.5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-3">
+    <div id="alert-banner-box" class="bg-gradient-to-r from-rose-600 to-red-500 text-white p-3.5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <span class="text-2xl animate-bounce">🚨</span>
+        <span id="alert-banner-icon" class="text-2xl animate-bounce">🚨</span>
         <div>
-          <h3 class="font-bold text-sm">แจ้งเตือนฉุกเฉิน! อุณหภูมิตู้เย็นวัคซีนออกนอกเกณฑ์มาตรฐาน</h3>
-          <p class="text-xs text-rose-100">ตรวจพบอุณหภูมิช่องธรรมดาสูงเกิน +8.0°C ระบบส่ง LINE แจ้งเตือนเจ้าหน้าที่ รพ.สต.เกาะแต้ว แล้ว</p>
+          <h3 id="alert-banner-title" class="font-bold text-sm">แจ้งเตือนฉุกเฉิน! อุณหภูมิตู้เย็นวัคซีนออกนอกเกณฑ์มาตรฐาน</h3>
+          <p id="alert-banner-desc" class="text-xs text-rose-100">ตรวจพบอุณหภูมิออกนอกเกณฑ์มาตรฐาน กรุณาตรวจสอบตู้เย็นวัคซีน รพ.สต.เกาะแต้ว ทันที</p>
         </div>
       </div>
       <button onclick="simulateNormal()" class="px-3.5 py-1.5 rounded-full bg-white text-rose-700 text-xs font-bold shadow-sm hover:bg-rose-50">
@@ -216,6 +202,17 @@
     <!-- ===================================================================== -->
     <section id="view-fridge" class="no-print space-y-4">
       
+      <!-- System Status Summary Banner (Normal / Alert / Power Outage) -->
+      <div id="system-status-bar" class="rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 font-bold text-emerald-800">
+          <span id="system-status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span id="system-status-text">สถานะระบบ: อุณหภูมิปกติ • ไฟปกติ</span>
+        </div>
+        <div id="system-last-update" class="text-[11px] font-medium text-emerald-700">
+          อัปเดตล่าสุด: กำลังเชื่อมต่อเซ็นเซอร์...
+        </div>
+      </div>
+
       <!-- Top 2 Big Temperature Cards -->
       <div class="grid grid-cols-2 gap-3 sm:gap-4">
         
@@ -227,7 +224,7 @@
           <div class="min-w-0">
             <div class="text-xs sm:text-sm font-semibold text-slate-600">ตู้แช่แข็ง</div>
             <div id="stage-freezer-val" class="text-2xl sm:text-3xl font-bold text-[#0c3559] tracking-tight leading-tight my-0.5">-20.0°C</div>
-            <div class="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+            <div id="stage-freezer-status" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
               <span class="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px]">✓</span>
               ปกติ
             </div>
@@ -859,6 +856,8 @@
     let currentFridgeTemp = 4.5;
     let currentFreezerTemp = -20.0;
     let isAlertState = false;
+    let isOfflineState = false;
+    const OFFLINE_THRESHOLD_MINUTES = 25; // บอร์ดส่งทุก 10 นาที หากเกิน 25 นาที ให้แจ้งเตือนไฟดับ/ออฟไลน์
     let currentHistoryPage = 1;
     const ROWS_PER_PAGE = 10;
     let fridgeDisplayMode = '3d';
@@ -1560,16 +1559,109 @@
     }
 
     // ==================== SIMULATION & STATUS UPDATES ====================
+    function updateSystemStatusUI({ fridgeTemp, freezerTemp, offline = false, lastTimestamp = null }) {
+      const fridgeOk = (fridgeTemp >= 2.0 && fridgeTemp <= 8.0);
+      const freezerOk = (freezerTemp >= -25.0 && freezerTemp <= -15.0);
+      const tempAlert = (!fridgeOk || !freezerOk);
+
+      isOfflineState = offline;
+      isAlertState = tempAlert;
+
+      const banner = document.getElementById('alert-banner');
+      const bannerBox = document.getElementById('alert-banner-box');
+      const bannerIcon = document.getElementById('alert-banner-icon');
+      const bannerTitle = document.getElementById('alert-banner-title');
+      const bannerDesc = document.getElementById('alert-banner-desc');
+
+      const statusBar = document.getElementById('system-status-bar');
+      const statusDot = document.getElementById('system-status-dot');
+      const statusText = document.getElementById('system-status-text');
+      const lastUpdateEl = document.getElementById('system-last-update');
+
+      const fridgeStatusEl = document.getElementById('stage-fridge-status');
+      const freezerStatusEl = document.getElementById('stage-freezer-status');
+      const fridgeValEl = document.getElementById('stage-fridge-val');
+      const freezerValEl = document.getElementById('stage-freezer-val');
+
+      const timeStr = lastTimestamp
+        ? lastTimestamp.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.'
+        : 'เมื่อสักครู่';
+
+      if (fridgeStatusEl) {
+        fridgeStatusEl.innerHTML = fridgeOk
+          ? `<span class="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px]">✓</span> ปกติ`
+          : `<span class="w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center text-[10px]">!</span> ต้องแก้ไข`;
+        fridgeStatusEl.className = fridgeOk
+          ? "inline-flex items-center gap-1 text-xs font-bold text-emerald-600"
+          : "inline-flex items-center gap-1 text-xs font-bold text-rose-600";
+      }
+
+      if (freezerStatusEl) {
+        freezerStatusEl.innerHTML = freezerOk
+          ? `<span class="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px]">✓</span> ปกติ`
+          : `<span class="w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center text-[10px]">!</span> ต้องแก้ไข`;
+        freezerStatusEl.className = freezerOk
+          ? "inline-flex items-center gap-1 text-xs font-bold text-emerald-600"
+          : "inline-flex items-center gap-1 text-xs font-bold text-rose-600";
+      }
+
+      if (fridgeValEl) {
+        fridgeValEl.className = fridgeOk
+          ? "text-2xl sm:text-3xl font-bold text-[#0c3559] tracking-tight leading-tight my-0.5"
+          : "text-2xl sm:text-3xl font-bold text-rose-600 tracking-tight leading-tight my-0.5 animate-pulse";
+      }
+      if (freezerValEl) {
+        freezerValEl.className = freezerOk
+          ? "text-2xl sm:text-3xl font-bold text-[#0c3559] tracking-tight leading-tight my-0.5"
+          : "text-2xl sm:text-3xl font-bold text-rose-600 tracking-tight leading-tight my-0.5 animate-pulse";
+      }
+
+      if (offline) {
+        banner.classList.remove('hidden');
+        bannerBox.className = "bg-gradient-to-r from-amber-500 to-orange-500 text-white p-3.5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-3";
+        bannerIcon.textContent = "⚡";
+        bannerTitle.textContent = "แจ้งเตือน: ขาดการติดต่อจากเซ็นเซอร์ (อาจเกิดไฟดับ หรือ Wi-Fi หลุด)";
+        bannerDesc.textContent = `ไม่ได้รับข้อมูลใหม่เกิน ${OFFLINE_THRESHOLD_MINUTES} นาที กรุณาตรวจสอบปลั๊กไฟตู้เย็นวัคซีนและเราเตอร์ Wi-Fi`;
+
+        statusBar.className = "rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs";
+        statusDot.className = "w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping";
+        statusText.className = "text-amber-900 font-bold";
+        statusText.textContent = "สถานะระบบ: ⚠️ อาจไฟดับ / บอร์ดออฟไลน์";
+        lastUpdateEl.className = "text-[11px] font-semibold text-amber-800";
+        lastUpdateEl.textContent = `ข้อมูลล่าสุด: ${timeStr}`;
+      } else if (tempAlert) {
+        const issues = [];
+        if (!fridgeOk) issues.push(`ช่องธรรมดา ${fridgeTemp > 8 ? 'สูงเกิน +8°C' : 'ต่ำกว่า +2°C'}`);
+        if (!freezerOk) issues.push(`ช่องแช่แข็ง ${freezerTemp > -15 ? 'สูงเกิน -15°C' : 'ต่ำกว่า -25°C'}`);
+
+        banner.classList.remove('hidden');
+        bannerBox.className = "bg-gradient-to-r from-rose-600 to-red-500 text-white p-3.5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-3";
+        bannerIcon.textContent = "🚨";
+        bannerTitle.textContent = "แจ้งเตือนฉุกเฉิน! อุณหภูมิต้องแก้ไข";
+        bannerDesc.textContent = `ตรวจพบ ${issues.join(' และ ')} กรุณาตรวจสอบตู้เย็นวัคซีน รพ.สต.เกาะแต้ว ทันที`;
+
+        statusBar.className = "rounded-2xl border border-rose-200 bg-rose-50/95 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs";
+        statusDot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping";
+        statusText.className = "text-rose-800 font-bold";
+        statusText.textContent = `สถานะระบบ: 🔴 อุณหภูมิต้องแก้ไข (${issues.join(', ')})`;
+        lastUpdateEl.className = "text-[11px] font-semibold text-rose-700";
+        lastUpdateEl.textContent = `ไฟปกติ • อัปเดตล่าสุด: ${timeStr}`;
+      } else {
+        banner.classList.add('hidden');
+        statusBar.className = "rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs";
+        statusDot.className = "w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse";
+        statusText.className = "text-emerald-800 font-bold";
+        statusText.textContent = "สถานะระบบ: 🟢 อุณหภูมิปกติ • ไฟปกติ";
+        lastUpdateEl.className = "text-[11px] font-medium text-emerald-700";
+        lastUpdateEl.textContent = `อัปเดตล่าสุด: ${timeStr}`;
+      }
+    }
+
     function simulateNormal() {
-      isAlertState = false;
       currentFridgeTemp = 4.5;
       currentFreezerTemp = -20.0;
 
-      document.getElementById('alert-banner').classList.add('hidden');
       document.getElementById('stage-fridge-val').textContent = "+4.5°C";
-      document.getElementById('stage-fridge-val').className = "text-2xl sm:text-3xl font-bold text-[#0c3559] tracking-tight leading-tight my-0.5";
-      document.getElementById('stage-fridge-status').innerHTML = `<span class="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px]">✓</span> ปกติ`;
-      document.getElementById('stage-fridge-status').className = "inline-flex items-center gap-1 text-xs font-bold text-emerald-600";
       document.getElementById('stage-freezer-val').textContent = "-20.0°C";
 
       const t2dFridge = document.getElementById('2d-fridge-temp');
@@ -1579,24 +1671,31 @@
       if (t2dFreezer) t2dFreezer.textContent = "-20.0°C";
       if (t2dWrap) t2dWrap.className = "text-emerald-400";
 
+      updateSystemStatusUI({
+        fridgeTemp: currentFridgeTemp,
+        freezerTemp: currentFreezerTemp,
+        offline: false,
+        lastTimestamp: new Date()
+      });
       update3DDoorScreen();
     }
 
     function simulateAlert() {
-      isAlertState = true;
       currentFridgeTemp = 9.2;
 
-      document.getElementById('alert-banner').classList.remove('hidden');
       document.getElementById('stage-fridge-val').textContent = "+9.2°C";
-      document.getElementById('stage-fridge-val').className = "text-2xl sm:text-3xl font-bold text-rose-600 tracking-tight leading-tight my-0.5 animate-pulse";
-      document.getElementById('stage-fridge-status').innerHTML = `<span class="w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center text-[10px]">!</span> สูงเกินเกณฑ์`;
-      document.getElementById('stage-fridge-status').className = "inline-flex items-center gap-1 text-xs font-bold text-rose-600";
 
       const t2dFridge = document.getElementById('2d-fridge-temp');
       const t2dWrap = document.getElementById('2d-fridge-temp-wrap');
       if (t2dFridge) t2dFridge.textContent = "+9.2°C";
       if (t2dWrap) t2dWrap.className = "text-rose-400 animate-pulse";
 
+      updateSystemStatusUI({
+        fridgeTemp: currentFridgeTemp,
+        freezerTemp: currentFreezerTemp,
+        offline: false,
+        lastTimestamp: new Date()
+      });
       update3DDoorScreen();
     }
 
@@ -1983,25 +2082,42 @@
       try {
         const res = await fetch(`${GOOGLE_SHEET_EXEC_URL}?action=read`);
         const data = await res.json();
-        if (typeof data.fridge === "number" && !isNaN(data.fridge)) {
+
+        if (data && typeof data.fridge === 'number' && typeof data.freezer === 'number') {
           currentFridgeTemp = data.fridge;
-          currentFreezerTemp = (typeof data.freezer === "number" && !isNaN(data.freezer)) ? data.freezer : -20.0;
+          currentFreezerTemp = data.freezer;
 
-          const fSign = currentFridgeTemp > 0 ? "+" : "";
-          const fridgeStr = `${fSign}${currentFridgeTemp.toFixed(1)}°C`;
-          const freezerStr = `${currentFreezerTemp.toFixed(1)}°C`;
+          const fridgeSign = currentFridgeTemp > 0 ? '+' : '';
+          document.getElementById('stage-fridge-val').textContent = `${fridgeSign}${currentFridgeTemp.toFixed(1)}°C`;
+          document.getElementById('stage-freezer-val').textContent = `${currentFreezerTemp.toFixed(1)}°C`;
 
-          // อัปเดตการ์ดด้านบนและหน้าจอ 2D
-          document.getElementById('stage-fridge-val').textContent = fridgeStr;
-          document.getElementById('stage-freezer-val').textContent = freezerStr;
           const t2dFridge = document.getElementById('2d-fridge-temp');
           const t2dFreezer = document.getElementById('2d-freezer-temp');
-          if (t2dFridge) t2dFridge.textContent = fridgeStr;
-          if (t2dFreezer) t2dFreezer.textContent = freezerStr;
+          if (t2dFridge) t2dFridge.textContent = `${fridgeSign}${currentFridgeTemp.toFixed(1)}°C`;
+          if (t2dFreezer) t2dFreezer.textContent = `${currentFreezerTemp.toFixed(1)}°C`;
 
-          // เช็กเกณฑ์แจ้งเตือน (+2°C ถึง +8°C)
-          isAlertState = (currentFridgeTemp < 2.0 || currentFridgeTemp > 8.0);
-          document.getElementById('alert-banner').classList.toggle('hidden', !isAlertState);
+          // เช็กเวลาล่าสุดจาก Google Sheets เพื่อตรวจจับ "ไฟดับ / บอร์ดออฟไลน์"
+          const rawTs = data.timestamp || data.time || data.date || data.updatedAt || null;
+          let lastTs = null;
+          let isOffline = false;
+          if (rawTs) {
+            const parsed = new Date(rawTs);
+            if (!isNaN(parsed.getTime())) {
+              lastTs = parsed;
+              const diffMins = (Date.now() - parsed.getTime()) / 60000;
+              if (diffMins > OFFLINE_THRESHOLD_MINUTES) {
+                isOffline = true;
+              }
+            }
+          }
+
+          // อัปเดตสถานะ 3 แบบ: อุณหภูมิปกติ / ต้องแก้ไข / ไฟดับ (ออฟไลน์)
+          updateSystemStatusUI({
+            fridgeTemp: currentFridgeTemp,
+            freezerTemp: currentFreezerTemp,
+            offline: isOffline,
+            lastTimestamp: lastTs || new Date()
+          });
           update3DDoorScreen();
 
           // บันทึกค่าสดลงกราฟ/ตารางของวันนี้ แยกเฉพาะรอบเช้า (< 12:00) หรือรอบบ่าย (>= 12:00) ไม่ถมซ้ำกัน
@@ -2045,6 +2161,12 @@
         }
       } catch (err) {
         console.warn("ดึงข้อมูลเรียลไทม์ไม่สำเร็จ:", err);
+        updateSystemStatusUI({
+          fridgeTemp: currentFridgeTemp,
+          freezerTemp: currentFreezerTemp,
+          offline: true,
+          lastTimestamp: null
+        });
       }
     }
 
